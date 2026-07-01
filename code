@@ -1,0 +1,139 @@
+#include <LiquidCrystal_I2C.h>
+#include <Wire.h>
+
+// Initialize the I2C LCD 
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// --- Pin Definitions ---
+const int btnPins[4] = {2, 3, 4, 5}; // Buttons B0, B1, B2, B3
+const int enterPin = 6;              // Enter PIN Button
+const int greenLed = 8;              // Success LED
+const int redLed = 9;                // Error/Blocked LED
+const int buzzer = 10;               // Alarm
+
+// --- System Variables ---
+const int secretPin[4] = {2, 2, 2, 7}; 
+int currentPin[4] = {0, 0, 0, 0};      
+
+int failedAttempts = 0;
+bool isBlocked = false;
+bool isOpened = false;
+
+// Variable to track Enter button state so we don't double-submit
+bool lastEnterState = HIGH; 
+
+void setup() {
+  // Setup Input Buttons with Internal Pull-ups
+  for (int i = 0; i < 4; i++) {
+    pinMode(btnPins[i], INPUT_PULLUP);
+  }
+  pinMode(enterPin, INPUT_PULLUP);
+
+  // Setup Outputs
+  pinMode(greenLed, OUTPUT);
+  pinMode(redLed, OUTPUT);
+  pinMode(buzzer, OUTPUT);
+
+  // Initialize LCD
+  lcd.init();
+  lcd.backlight();
+  
+  // Print the static text ONCE to prevent screen lag
+  lcd.setCursor(0, 0);  
+  lcd.print("Enter PIN:");
+  updatePinDisplay();
+}
+
+void loop() {
+  // If the vault is open or blocked, halt the main loop
+  if (isOpened || isBlocked) {
+    return; 
+  }
+
+  bool pinChanged = false;
+
+  // 1. Entering PIN Stage (Hold to scroll)
+  for (int i = 0; i < 4; i++) {
+    // Check if the button is CURRENTLY pressed (LOW)
+    if (digitalRead(btnPins[i]) == LOW) {
+      // Increment and reset to 0 after 9 using modulo
+      currentPin[i] = (currentPin[i] + 1) % 10; 
+      pinChanged = true;
+      
+      // Delay controls how fast the numbers scroll while holding.
+      delay(250); 
+    }
+  }
+
+  // Only update the numbers on the screen, do not clear the whole LCD
+  if (pinChanged) {
+    updatePinDisplay();
+  }
+
+  // 2. Check PIN Stage (State Change Detection for Enter)
+  // We still want this for the Enter button so it only submits once per press
+  bool currentEnterState = digitalRead(enterPin);
+  
+  if (lastEnterState == HIGH && currentEnterState == LOW) {
+    evaluatePin();
+    delay(50); // Small debounce for enter button
+  }
+  lastEnterState = currentEnterState;
+}
+
+// --- Helper Functions ---
+
+void updatePinDisplay() {
+  // Instead of clearing the screen, just overwrite the numbers on row 2
+  lcd.setCursor(0, 1);
+  for (int i = 0; i < 4; i++) {
+    lcd.print(currentPin[i]);
+    lcd.print(" ");
+  }
+}
+
+void evaluatePin() {
+  bool isMatch = true;
+  for (int i = 0; i < 4; i++) {
+    if (currentPin[i] != secretPin[i]) {
+      isMatch = false;
+      break;
+    }
+  }
+
+  if (isMatch) {
+    isOpened = true;
+    digitalWrite(greenLed, HIGH);
+    lcd.clear();
+    lcd.print("Pin Accepted");
+  } else {
+    failedAttempts++;
+    
+    if (failedAttempts >= 3) {
+      isBlocked = true;
+      digitalWrite(redLed, HIGH);
+      digitalWrite(buzzer, HIGH);
+      lcd.clear();
+      lcd.print("Alarm!");
+    } else {
+      lcd.clear();
+      lcd.print("Pin Rejected");
+      
+      for (int b = 0; b < 3; b++) {
+        digitalWrite(redLed, HIGH);
+        delay(300);
+        digitalWrite(redLed, LOW);
+        delay(300);
+      }
+      
+      // Reset current PIN and restore the screen
+      for (int i = 0; i < 4; i++) {
+        currentPin[i] = 0;
+      }
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Enter PIN:");
+      updatePinDisplay();
+    }
+  }
+}
